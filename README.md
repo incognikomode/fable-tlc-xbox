@@ -16,7 +16,15 @@ Tools and code that turn **your own copy** of the PC version of **Fable: The Los
 
 The first village runs at 43 to 60 pictures a second on an Xbox One S, with a build tuned by measuring; this repository makes a normal build, which can be a good deal slower.
 
-Tested on the console: opening films, title menu, loading a game, walking, talking, fighting stance and aiming in the first village. Tested only on Windows: starting a new game, saving, pause menu and inventory. **Not tested: everything after the first village.** It was made and tested with a copy that has the Aeon Edition mod installed; the game without mods uses the same program but hasn't been tried.
+Tested on the console: opening films, title menu, loading a game, walking, talking, fighting stance and aiming in the first village. Tested only on Windows: starting a new game, saving, pause menu and inventory. **Not tested: everything after the first village.**
+
+## Aeon Edition
+
+This port was made and tested with **[Fable: Aeon Edition](https://www.nexusmods.com/fablethelostchapters/mods/454) 5.0** by Alexander The Alright installed, an overhaul mod that rebalances the game and adds items, characters and restored content. The screenshots show the game with it.
+
+- **With the mod:** install it on your PC first, following its own readme, and start the game there once to check it. Then run `setup.sh` and `build.sh`: they pack your game folder as it is, mod included. The mod needs a new game; old saves miss much of its content.
+- **Without the mod:** the program is the same, so it should work, but this hasn't been tried.
+- The mod isn't included here. Please get it from its own page, and don't report problems with this port to its author.
 
 ## What you need
 
@@ -52,6 +60,7 @@ The PC game still contains the original Xbox controls and screen layout; this po
 This repository is under the [GNU GPL version 3](LICENSE), because it changes GPL code.
 
 - [xboxrecomp](https://github.com/phobos665/xboxrecomp) by its contributors (GPL-3, partly MIT and LGPL): the conversion toolkit, in the copy that [turok-evolution-recomp](https://github.com/danfreitas97/turok-evolution-recomp) (GPL-3) carries
+- [Fable: Aeon Edition](https://www.nexusmods.com/fablethelostchapters/mods/454) by Alexander The Alright: the mod this port was tested with (not included)
 - [minimp3](https://github.com/lieff/minimp3) (CC0), [stb_truetype and stb_vorbis](https://github.com/nothings/stb) (public domain)
 
 Made with a lot of help from Claude, an AI by Anthropic.
