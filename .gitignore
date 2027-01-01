@@ -1,0 +1,24 @@
+# everything that is made from the game or fetched: never commit these
+/base/
+/xboxrecomp/
+/mods/
+/img/
+/img5/
+/gen*/
+/work*/
+/obj*/
+/rt[ogt]/
+/fonts/
+/usb/
+/game.txt
+/xbox/out/
+/xbox/pkg/
+*.pak
+*.xbe
+*.reg
+*.msix
+*.exe
+*.dll
+*.map
+*.log
+__pycache__/

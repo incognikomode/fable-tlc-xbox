@@ -1,0 +1,11 @@
+// snap.inc: SNAP=<nth call>[,file]: writes the whole memory and the registers before and after one call of the function chosen with tools/snap.sh
+extern "C" void rt_snap(u32 va, void (*f)(void), int inner) {
+	if (getenv("SNAPLIST")) { static int c = 0; u32 e = g_esp, x = g_ecx; f(); say("called %X #%d object %X args %X %X -> %X", va, ++c, x, M(e + 4), M(e + 8), g_eax); return; }
+	if (inner != 1 && getenv("SNAPLOC") && !(fabsf(M<float>(g_ecx + 0xE0)) < 1e5f)) { f(); return; }   // only objects inside the world   // inner: 1 = counts only while the wanted call of the outer function (inner 2) runs, SNAPI=<nth>
+	static int n = 0, k = 0; static bool in; static const int wi = getenv("SNAPI") ? atoi(getenv("SNAPI")) : 1;
+	if (inner == 2) { static int o = 0; static const int w = getenv("SNAP") ? atoi(getenv("SNAP")) : 0; if (w && ++o == w) { in = true; f(); in = false; say("inner calls: %d", k); gameOver(0); } else f(); return; }
+	if (inner == 1) { if (!in || ++k != wi) { f(); return; } n = (getenv("SNAP") ? atoi(getenv("SNAP")) : 0) - 1; }
+ static const int want = getenv("SNAP") ? atoi(getenv("SNAP")) : 0; if (!want || ++n != want) { f(); return; }
+	auto regs = [](FILE* o) { u32 r[10] = { g_eax, g_ecx, g_edx, g_ebx, g_esi, g_edi, g_ebp, g_esp, g_fs_base, g_fp_top }; fwrite(r, 4, 10, o); RecompXmm* X[8] = { &g_xmm0, &g_xmm1, &g_xmm2, &g_xmm3, &g_xmm4, &g_xmm5, &g_xmm6, &g_xmm7 }; for (auto* x : X) fwrite(x, 16, 1, o); fwrite(g_fp_stack, 8, 8, o); };
+	auto dump = [&](const char* name) { FILE* o = fopen(name, "wb"); fwrite(&va, 4, 1, o); regs(o); for (u64 a = 0x10000; a < 0x7FFF0000;) { MEMORY_BASIC_INFORMATION m; VirtualQuery(P((u32)a), &m, sizeof m); u64 e = std::min<u64>(a + ((u64)m.BaseAddress + m.RegionSize - (u64)P((u32)a)), 0x7FFF0000); if (m.State == MEM_COMMIT) { u32 h[2] = { (u32)a, (u32)(e - a) }; fwrite(h, 4, 2, o); fwrite(P((u32)a), 1, e - a, o); } a = e; } fclose(o); };
+	say("snapshot of %X, call %d, object %X at %g", va, n, g_ecx, M<float>(g_ecx + 0xE0)); { FILE* o = fopen("snap.tls", "wb"); static const u32 g = findImport("kernel32.dll", "TlsGetValue"); auto keep = g_cpu; for (u32 i = 0; i < 64; i++) { u32 v = call(g, { i }); fwrite(&v, 4, 1, o); } g_cpu = keep; fclose(o); } dump("snap0.bin"); f(); dump("snap1.bin"); say("snapshot done"); gameOver(0); }

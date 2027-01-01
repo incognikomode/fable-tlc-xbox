@@ -1,0 +1,420 @@
+--- a/src/kernel/recomp_cxx.c
++++ b/src/kernel/recomp_cxx.c
+@@ -59,13 +59,15 @@
+ #define CT_IS_SIMPLE_TYPE 0x01u
+ #define CT_HAS_VIRTUAL_BASE 0x04u
+ 
+-static RECOMP_TLS recomp_cxx_frame *t_top;
++static __declspec(thread) recomp_cxx_frame *t_top;
++/* a program that switches stacks (fibers) keeps one frame list per stack */
++void *recomp_cxx_swap_top(void *n) { void *o = t_top; t_top = (recomp_cxx_frame *)n; return o; }
+ 
+ /* Exceptions whose catch block is running, innermost last: what a rethrow
+  * rethrows. sp is the dispatch's native frame, to drop entries a landing
+  * abandons. */
+-static RECOMP_TLS struct inflight { uint32_t obj, ti; uintptr_t sp; } t_exc[8];
+-static RECOMP_TLS int t_nexc;
++static __declspec(thread) struct inflight { uint32_t obj, ti; uintptr_t sp; } t_exc[8];
++static __declspec(thread) int t_nexc;
+ 
+ /* Guest VA 0 is host address g_xbox_mem_offset: 0 on Windows, where guest
+  * memory sits at its own addresses, so this is not a null test. */
+@@ -122,6 +124,16 @@
+     if (!readable(handler, 10))
+         return 0;
+     h = mem() + handler;
++    /* Newer compilers check the frame's security cookies first (lifter.py: _cxx_funcinfo). */
++    if (h[0] == 0x8B && h[1] == 0x54 && h[2] == 0x24 && h[3] == 0x08 && h[4] == 0x8D && readable(handler, 64)) {
++        int n;
++        h += 4 + (h[5] == 0x82 ? 6 : 3);
++        for (n = 0; n < 3; n++) {
++            if (h[0] == 0x8B && h[1] == 0x4A && h[3] == 0x33 && h[4] == 0xC8 && h[5] == 0xE8) h += 10;
++            else if (h[0] == 0x8B && h[1] == 0x8A && h[6] == 0x33 && h[7] == 0xC8 && h[8] == 0xE8) h += 13;
++            else break;
++        }
++    }
+     if (h[0] != 0xB8 || h[5] != 0xE9)
+         return 0;
+     fi = *(const uint32_t *)(h + 1);
+--- a/src/kernel/xbox_memory_layout.h
++++ b/src/kernel/xbox_memory_layout.h
+@@ -449,7 +449,9 @@
+ 
+ /* Thread-local storage class for the recompiled register set. Must match
+  * templates/runtime/recomp_types.h -- a mismatch is a link-time surprise. */
+-#if defined(_MSC_VER)
++#if defined(RECOMP_TLS)
++   /* given on the command line */
++#elif defined(_MSC_VER)
+ #  define RECOMP_TLS __declspec(thread)
+ #elif defined(__GNUC__) || defined(__clang__)
+ #  define RECOMP_TLS __thread
+--- a/templates/runtime/recomp_types.h
++++ b/templates/runtime/recomp_types.h
+@@ -171,7 +171,9 @@
+  *
+  * On hardware each thread has its own register set, so model it that way.
+  * Thread-local costs an indirection per access; a deadlock costs the title. */
+-#if defined(_MSC_VER)
++#if defined(RECOMP_TLS)
++   /* given on the command line: only one game thread runs at a time, no per-thread storage needed */
++#elif defined(_MSC_VER)
+ #  define RECOMP_TLS __declspec(thread)
+ #elif defined(__GNUC__) || defined(__clang__)
+ #  define RECOMP_TLS __thread
+@@ -1077,7 +1079,7 @@
+     /* Skip garbage VAs outside code section + kernel thunk range */ \
+     if (!RECOMP_ICALL_IS_CODE(_va)) { \
+         recomp_icall_not_code_log(_va, g_esp + 4); \
+-        g_esp += 4; eax = 0; break; \
++        g_esp += 4; g_eax = 0; break; \
+     } \
+     recomp_func_t _fn = recomp_lookup_manual(_va); \
+     if (!_fn) _fn = recomp_lookup(_va); \
+@@ -1086,7 +1088,7 @@
+                RECOMP_ABI_CALL(_va, _fn); } \
+     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
+            g_icall_saved_esp = g_esp; g_icall_dispatch_form = 1; \
+-           recomp_icall_fail_log(_va); g_esp += 4; eax = 0; } \
++           recomp_icall_fail_log(_va); g_esp += 4; g_eax = 0; } \
+ } while(0)
+ 
+ /**
+@@ -1160,7 +1162,7 @@
+     g_icall_count++; \
+     if (!RECOMP_ICALL_IS_CODE(_va)) { \
+         recomp_icall_not_code_log(_va, (saved_esp)); \
+-        g_esp = (saved_esp); eax = 0; break; \
++        g_esp = (saved_esp); g_eax = 0; break; \
+     } \
+     recomp_func_t _fn = recomp_lookup_manual(_va); \
+     if (!_fn) _fn = recomp_lookup(_va); \
+@@ -1169,7 +1171,7 @@
+                RECOMP_ABI_CALL(_va, _fn); } \
+     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
+            g_icall_saved_esp = g_esp; g_icall_dispatch_form = 1; \
+-           recomp_icall_fail_log(_va); g_esp = (saved_esp); eax = 0; } \
++           recomp_icall_fail_log(_va); g_esp = (saved_esp); g_eax = 0; } \
+ } while(0)
+ 
+ /**
+@@ -1192,7 +1194,7 @@
+     g_icall_count++; \
+     if (!RECOMP_ICALL_IS_CODE(_va)) { \
+         recomp_icall_not_code_log(_va, g_esp + 4); \
+-        g_esp += 4; eax = 0; break; \
++        g_esp += 4; g_eax = 0; break; \
+     } \
+     recomp_func_t _fn = recomp_lookup_manual(_va); \
+     if (!_fn) _fn = recomp_lookup(_va); \
+@@ -1201,7 +1203,7 @@
+                RECOMP_ABI_CALL(_va, _fn); } \
+     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
+            g_icall_saved_esp = g_esp; g_icall_dispatch_form = 1; \
+-           recomp_icall_fail_log(_va); g_esp += 4; eax = 0; } \
++           recomp_icall_fail_log(_va); g_esp += 4; g_eax = 0; } \
+ } while(0)
+ 
+ /**
+@@ -1222,7 +1224,7 @@
+     g_icall_count++; \
+     if (!RECOMP_ICALL_IS_CODE(_va)) { \
+         recomp_icall_not_code_log(_va, (saved_esp)); \
+-        g_esp = (saved_esp); eax = 0; break; \
++        g_esp = (saved_esp); g_eax = 0; break; \
+     } \
+     RECOMP_ICALL_OBSERVE_SITE((site), _va); \
+     recomp_func_t _fn = recomp_lookup_manual(_va); \
+@@ -1232,7 +1234,7 @@
+                RECOMP_ABI_CALL(_va, _fn); } \
+     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
+            g_icall_saved_esp = g_esp; g_icall_dispatch_form = 1; \
+-           recomp_icall_fail_log(_va); g_esp = (saved_esp); eax = 0; } \
++           recomp_icall_fail_log(_va); g_esp = (saved_esp); g_eax = 0; } \
+ } while(0)
+ 
+ /* RECOMP_ICALL_SAFE_AT_CC - RECOMP_ICALL_SAFE_AT for a call the caller
+@@ -1245,7 +1247,7 @@
+     g_icall_count++; \
+     if (!RECOMP_ICALL_IS_CODE(_va)) { \
+         recomp_icall_not_code_log(_va, g_esp + 4); \
+-        g_esp += 4; eax = 0; break; \
++        g_esp += 4; g_eax = 0; break; \
+     } \
+     RECOMP_ICALL_OBSERVE_SITE((site), _va); \
+     recomp_func_t _fn = recomp_lookup_manual(_va); \
+@@ -1255,7 +1257,7 @@
+                RECOMP_ABI_CALL(_va, _fn); } \
+     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
+            g_icall_saved_esp = g_esp; g_icall_dispatch_form = 1; \
+-           recomp_icall_fail_log(_va); g_esp += 4; eax = 0; } \
++           recomp_icall_fail_log(_va); g_esp += 4; g_eax = 0; } \
+ } while(0)
+ 
+ /**
+--- a/templates/runtime/recomp_types_simd.h
++++ b/templates/runtime/recomp_types_simd.h
+@@ -24,6 +24,7 @@
+  * giving 0x80000000. x86 hosts use the instructions themselves. */
+ #if defined(_M_IX86) || defined(_M_X64) || defined(__i386__) || defined(__x86_64__)
+ #include <emmintrin.h>
++#include <smmintrin.h>
+ static RECOMP_FORCEINLINE int32_t recomp_cvtss2si(float v)   { return _mm_cvtss_si32(_mm_set_ss(v)); }
+ static RECOMP_FORCEINLINE int32_t recomp_cvttss2si(float v)  { return _mm_cvttss_si32(_mm_set_ss(v)); }
+ static RECOMP_FORCEINLINE int32_t recomp_cvtsd2si(double v)  { return _mm_cvtsd_si32(_mm_set_sd(v)); }
+@@ -70,6 +71,7 @@
+     uint32_t u[4];
+     int32_t  i[4];
+     uint64_t q[2];
++    __m128 v; __m128d vd; __m128i vi;
+ } RecompXmm;
+ #endif
+ 
+@@ -141,6 +143,14 @@
+ static inline RecompXmm XMM_MOVE_HIGH_TO_LOW(RecompXmm a, RecompXmm b) {
+     RecompXmm r; r.q[0] = b.q[1]; r.q[1] = a.q[1]; return r;
+ }
++
++/* -- loads for ssehost.py -- */
++extern RECOMP_TLS uint32_t g_mxcsr;
++#define WPS(a) _mm_loadu_ps((const float *)XBOX_PTR(a))
++#define WSS(a) _mm_load_ss((const float *)XBOX_PTR(a))
++#define WPD(a) _mm_loadu_pd((const double *)XBOX_PTR(a))
++#define WSD(a) _mm_load_sd((const double *)XBOX_PTR(a))
++#define WSI(a) _mm_loadu_si128((const __m128i *)XBOX_PTR(a))
+ 
+ /* -- packed arithmetic -- */
+ 
+--- a/tools/recomp/lifter.py
++++ b/tools/recomp/lifter.py
+@@ -543,6 +543,14 @@
+     "stosb", "stosw", "stosd",
+     "movsb", "movsw", "movsd",
+     "lodsb", "lodsw", "lodsd",
++    # the rest of SSE/SSE2/SSSE3 and 3DNow!: none of them writes EFLAGS (only comis*/ucomis*/ptest/pcmpistri do)
++    "movdqu", "movdqa", "lddqu", "movntdq", "movntps", "movntpd", "movlpd", "movhpd", "movmskpd",
++    "cvtdq2ps", "cvtdq2pd", "cvtps2pd", "cvtpd2ps", "cvtps2dq", "cvttps2dq", "cvtpd2dq", "cvttpd2dq", "cvtpi2ps",
++    "andpd", "andnpd", "orpd", "xorpd", "unpcklpd", "unpckhpd", "shufpd", "sqrtpd", "minpd", "maxpd", "roundpd", "roundsd", "roundss",
++    "palignr", "pslldq", "psrldq", "psubq", "pmulld", "pmuludq", "pshufb", "pminub", "pmaxub",
++    *("cmp" + p + w for p in ("eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord") for w in ("ss", "sd", "ps", "pd")),
++    "ldmxcsr", "stmxcsr", "rdtsc", "cpuid", "femms", "pause", "lfence", "mfence", "xgetbv",
++    "pfmul", "pfadd", "pfsub", "pfsubr", "pfacc", "pfnacc", "pfpnacc", "pfrcp", "pfrcpit1", "pfrcpit2", "pfrsqrt", "pfrsqit1", "pfcmpge", "pfcmpgt", "pfcmpeq", "pfmin", "pfmax", "pi2fd", "pf2id", "pswapd",
+     # Prefetch hints
+     "prefetchnta", "prefetcht0", "prefetcht1", "prefetcht2",
+ })
+@@ -1511,6 +1519,20 @@
+ 
+ def _cxx_funcinfo(xbe_data, handler_va):
+     """FuncInfo behind an MSVC C++ frame-handler thunk, or None."""
++    # Newer compilers check the frame's security cookies first: mov edx, [esp+8];
++    # lea eax, [edx+0Ch]; then mov ecx, [edx-n] / xor ecx, eax / call, once or twice.
++    code = _cxx_bytes(xbe_data, handler_va, 10)
++    if code and code[:5] == bytes((0x8B, 0x54, 0x24, 0x08, 0x8D)):
++        at = 4 + (6 if code[5] == 0x82 else 3)
++        for _ in range(3):
++            step = _cxx_bytes(xbe_data, handler_va + at, 13) or b""
++            if step[:2] == bytes((0x8B, 0x4A)) and step[3:6] == bytes((0x33, 0xC8, 0xE8)):
++                at += 10
++            elif step[:2] == bytes((0x8B, 0x8A)) and step[6:9] == bytes((0x33, 0xC8, 0xE8)):
++                at += 13
++            else:
++                break
++        handler_va += at
+     thunk = _cxx_bytes(xbe_data, handler_va, 10)
+     if not thunk or thunk[0] != 0xB8 or thunk[5] != 0xE9:
+         return None
+@@ -1648,7 +1670,15 @@
+         info = func_db.get(start, {})
+         end = info.get("end")
+         end = int(end, 16) if isinstance(end, str) else end
+-        owners[start] = tuple(sorted(c for c in conts if end and start < c < end))
++        # Newer compilers put catch blocks in the middle of the function, and the
++        # disassembler ends it there: what follows is a function of its own, and
++        # the landing goes on in that one.
++        near = [c for c in conts if end and end <= c < start + 0x10000 and is_code_address(c)]
++        for c in near:
++            if c not in func_db:
++                funclet(c)
++        owners[start] = tuple(sorted([c for c in conts if end and start < c < end]
++                                     + [c for c in near if c in func_db or c in funclets]))
+     if verbose:
+         import sys
+         print(f"  C++ EH: {frames} frames, {len(owners)} with try blocks, "
+@@ -1862,6 +1892,13 @@
+ 
+         self.SEH_PROLOGS = _as_set(seh_prolog, found_prologs)
+         self.SEH_EPILOGS = _as_set(seh_epilog, found_epilogs)
++        # the newer forms (__SEH_prolog4, _EH_prolog3 and their ends), listed by hand in work/seh.txt
++        import os
++        _p = os.environ.get("SEHLIST") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "work", "seh.txt")
++        if os.path.exists(_p):
++            _l = open(_p).read().split("\n")
++            self.SEH_PROLOGS |= frozenset(int(x, 16) for x in _l[0].split())
++            self.SEH_EPILOGS |= frozenset(int(x, 16) for x in _l[1].split())
+ 
+         self.CXX_THROW = (detect_cxx_throw(self.func_db, xbe_data)
+                           if self.func_db else None)
+@@ -2151,6 +2188,12 @@
+         if m in ("cmove", "cmovne", "cmovb", "cmovae", "cmovbe", "cmova",
+                  "cmovl", "cmovge", "cmovle", "cmovg", "cmovs", "cmovns", "cmovp", "cmovnp", "cmovpe", "cmovpo"):
+             return self._lift_cmovcc(insn, ops, m)
++
++        # own part: the host's instruction itself (ssehost.py)
++        if (_has_xmm_operand(ops) or m in ("ldmxcsr", "stmxcsr")) and not m.lstrip("u").startswith("comis"):
++            from . import ssehost
++            t = ssehost.lift(m, ops, _fmt_mem, _fmt_operand_read, _fmt_operand_write)
++            return [t + f" /* {m} */"] if t else self._unimplemented(insn, m)
+ 
+         # ── SSE (scalar float) ──
+         # Non-temporal SSE stores differ from the ordinary ones only in
+@@ -4412,6 +4455,8 @@
+                 def compare_read(op):
+                     if m.endswith("sd") and _is_xmm(op):
+                         return f"{op.reg}.d[0]"
++                    if m.endswith("sd"):   # 8 bytes, although the operand is shown as xmmword
++                        return _sse_read(op).replace("MEMF(", "MEMD(", 1)
+                     return _sse_read(op)
+                 return [f"_fca = {compare_read(ops[0])}; _fcb = {compare_read(ops[1])};"
+                         f" /* {m} */"]
+--- /dev/null
++++ b/tools/recomp/ssehost.py
+@@ -0,0 +1,82 @@
++"""ssehost.py: every SSE/SSE2 instruction with an xmm register becomes the same instruction of the host (x64), through intrinsics.
++xmmN.v / .vd / .vi are the register as floats, doubles, integers; the W* loads are in recomp_types_simd.h."""
++PRED={"eq":"eq","lt":"lt","le":"le","unord":"unord","neq":"neq","nlt":"nlt","nle":"nle","ord":"ord"}
++PN=list(PRED)
++FP={"add":"add","sub":"sub","mul":"mul","div":"div","min":"min","max":"max"}
++UN={"sqrt":"sqrt","rcp":"rcp","rsqrt":"rsqrt"}
++BIT={"and":"and","or":"or","xor":"xor","andn":"andnot","unpckl":"unpacklo","unpckh":"unpackhi"}
++INT={"paddb":"add_epi8","paddw":"add_epi16","paddd":"add_epi32","paddq":"add_epi64","psubb":"sub_epi8","psubw":"sub_epi16","psubd":"sub_epi32","psubq":"sub_epi64",
++"paddsb":"adds_epi8","paddsw":"adds_epi16","paddusb":"adds_epu8","paddusw":"adds_epu16","psubsb":"subs_epi8","psubsw":"subs_epi16","psubusb":"subs_epu8","psubusw":"subs_epu16",
++"pmullw":"mullo_epi16","pmulhw":"mulhi_epi16","pmulhuw":"mulhi_epu16","pmuludq":"mul_epu32","pmaddwd":"madd_epi16","psadbw":"sad_epu8","pmulld":"mullo_epi32","pavgb":"avg_epu8","pavgw":"avg_epu16",
++"pminub":"min_epu8","pmaxub":"max_epu8","pminsw":"min_epi16","pmaxsw":"max_epi16","pand":"and_si128","por":"or_si128","pxor":"xor_si128","pandn":"andnot_si128",
++"pcmpeqb":"cmpeq_epi8","pcmpeqw":"cmpeq_epi16","pcmpeqd":"cmpeq_epi32","pcmpgtb":"cmpgt_epi8","pcmpgtw":"cmpgt_epi16","pcmpgtd":"cmpgt_epi32",
++"punpcklbw":"unpacklo_epi8","punpcklwd":"unpacklo_epi16","punpckldq":"unpacklo_epi32","punpcklqdq":"unpacklo_epi64","punpckhbw":"unpackhi_epi8","punpckhwd":"unpackhi_epi16","punpckhdq":"unpackhi_epi32","punpckhqdq":"unpackhi_epi64",
++"packsswb":"packs_epi16","packssdw":"packs_epi32","packuswb":"packus_epi16","pshufb":"shuffle_epi8"}
++SH={"psllw":("sll","epi16"),"pslld":("sll","epi32"),"psllq":("sll","epi64"),"psrlw":("srl","epi16"),"psrld":("srl","epi32"),"psrlq":("srl","epi64"),"psraw":("sra","epi16"),"psrad":("sra","epi32")}
++F={"ps":"v","ss":"v","pd":"vd","sd":"vd"}; LOAD={"ps":"WPS","ss":"WSS","pd":"WPD","sd":"WSD"}
++def lift(m,ops,mem,rd,wr):
++    """C statement for the instruction, or None. mem(op): address; rd(op): 32-bit read; wr(op,val): 32-bit write"""
++    x=lambda o:o.type=="reg" and o.reg and o.reg.startswith("xmm")
++    def s(o,w): return f"{o.reg}.{F[w]}" if x(o) else f"{LOAD[w]}({mem(o)})" if o.type=="mem" else None
++    def si(o): return f"{o.reg}.vi" if x(o) else f"WSI({mem(o)})" if o.type=="mem" else None
++    if m=="ldmxcsr": return f"g_mxcsr = {rd(ops[0])};"
++    if m=="stmxcsr": return wr(ops[0],"g_mxcsr")
++    if any(o.type=="reg" and o.reg and o.reg.startswith("mm") for o in ops): return None
++    a=ops[0]; b=ops[1] if len(ops)>1 else None; c=ops[2] if len(ops)>2 else None; im=(c.imm&255) if c is not None and c.type=="imm" else None
++    d=a.reg if x(a) else None
++    if m in("movaps","movups","movntps"): return f"{d}.v = {s(b,'ps')};" if d else f"_mm_storeu_ps((float *)XBOX_PTR({mem(a)}), {b.reg}.v);"
++    if m in("movapd","movupd","movntpd"): return f"{d}.vd = {s(b,'pd')};" if d else f"_mm_storeu_pd((double *)XBOX_PTR({mem(a)}), {b.reg}.vd);"
++    if m in("movdqa","movdqu","movntdq","lddqu"): return f"{d}.vi = {si(b)};" if d else f"_mm_storeu_si128((__m128i *)XBOX_PTR({mem(a)}), {b.reg}.vi);"
++    if m=="movss": return (f"{d}.v = _mm_move_ss({d}.v, {b.reg}.v);" if x(b) else f"{d}.v = WSS({mem(b)});") if d else f"_mm_store_ss((float *)XBOX_PTR({mem(a)}), {b.reg}.v);"
++    if m=="movsd": return (f"{d}.vd = _mm_move_sd({d}.vd, {b.reg}.vd);" if x(b) else f"{d}.vd = WSD({mem(b)});") if d else f"_mm_store_sd((double *)XBOX_PTR({mem(a)}), {b.reg}.vd);"
++    if m in("movlps","movlpd"): return f"{d}.vd = _mm_loadl_pd({d}.vd, (const double *)XBOX_PTR({mem(b)}));" if d else f"_mm_storel_pd((double *)XBOX_PTR({mem(a)}), {b.reg}.vd);"
++    if m in("movhps","movhpd"): return f"{d}.vd = _mm_loadh_pd({d}.vd, (const double *)XBOX_PTR({mem(b)}));" if d else f"_mm_storeh_pd((double *)XBOX_PTR({mem(a)}), {b.reg}.vd);"
++    if m=="movlhps": return f"{d}.v = _mm_movelh_ps({d}.v, {b.reg}.v);"
++    if m=="movhlps": return f"{d}.v = _mm_movehl_ps({d}.v, {b.reg}.v);"
++    if m=="movq": return (f"{d}.vi = _mm_move_epi64({b.reg}.vi);" if x(b) else f"{d}.vi = _mm_loadl_epi64((const __m128i *)XBOX_PTR({mem(b)}));") if d else f"_mm_storel_epi64((__m128i *)XBOX_PTR({mem(a)}), {b.reg}.vi);"
++    if m=="movd": return f"{d}.vi = _mm_cvtsi32_si128((int)({rd(b)}));" if d else wr(a,f"(uint32_t)_mm_cvtsi128_si32({b.reg}.vi)")
++    # out to a general register
++    w=m[-2:]
++    if m=="movmskps": return wr(a,f"(uint32_t)_mm_movemask_ps({b.reg}.v)")
++    if m=="movmskpd": return wr(a,f"(uint32_t)_mm_movemask_pd({b.reg}.vd)")
++    if m=="pmovmskb": return wr(a,f"(uint32_t)_mm_movemask_epi8({b.reg}.vi)")
++    if m=="pextrw": return wr(a,f"(uint32_t)_mm_extract_epi16({b.reg}.vi, {im&7})")
++    if m in("cvtss2si","cvttss2si"): return wr(a,f"(uint32_t)_mm_{m[:-3]}_si32({s(b,'ss')})")
++    if m in("cvtsd2si","cvttsd2si"): return wr(a,f"(uint32_t)_mm_{m[:-3]}_si32({s(b,'sd')})")
++    if not d: return None
++    if m=="cvtsi2ss": return f"{d}.v = _mm_cvtsi32_ss({d}.v, (int)({rd(b)}));"
++    if m=="cvtsi2sd": return f"{d}.vd = _mm_cvtsi32_sd({d}.vd, (int)({rd(b)}));"
++    if m=="cvtss2sd": return f"{d}.vd = _mm_cvtss_sd({d}.vd, {s(b,'ss')});"
++    if m=="cvtsd2ss": return f"{d}.v = _mm_cvtsd_ss({d}.v, {s(b,'sd')});"
++    lo=lambda k:f"{b.reg}.{k}" if x(b) else None
++    if m=="cvtps2pd": return f"{d}.vd = _mm_cvtps_pd({lo('v') or f'_mm_castpd_ps(WSD({mem(b)}))'});"
++    if m=="cvtpd2ps": return f"{d}.v = _mm_cvtpd_ps({s(b,'pd')});"
++    if m=="cvtdq2ps": return f"{d}.v = _mm_cvtepi32_ps({si(b)});"
++    if m=="cvtdq2pd": return f"{d}.vd = _mm_cvtepi32_pd({lo('vi') or f'_mm_loadl_epi64((const __m128i *)XBOX_PTR({mem(b)}))'});"
++    if m in("cvtps2dq","cvttps2dq"): return f"{d}.vi = _mm_{m[:-3]}_epi32({s(b,'ps')});"
++    if m in("cvtpd2dq","cvttpd2dq"): return f"{d}.vi = _mm_{m[:-3]}_epi32({s(b,'pd')});"
++    if m in("xorps","xorpd","pxor") and x(b) and b.reg==d: return f"{d}.v = _mm_setzero_ps();"
++    if m in INT: return f"{d}.vi = _mm_{INT[m]}({d}.vi, {si(b)});"
++    if m in SH:
++        k,t=SH[m]
++        return f"{d}.vi = _mm_{k}i_{t}({d}.vi, {b.imm&255});" if b.type=="imm" else f"{d}.vi = _mm_{k}_{t}({d}.vi, {si(b)});"
++    if m in("pslldq","psrldq"): return f"{d}.vi = _mm_{m[1:4]}i_si128({d}.vi, {b.imm&255});"
++    if m=="pshufd": return f"{d}.vi = _mm_shuffle_epi32({si(b)}, {im});"
++    if m=="pshuflw": return f"{d}.vi = _mm_shufflelo_epi16({si(b)}, {im});"
++    if m=="pshufhw": return f"{d}.vi = _mm_shufflehi_epi16({si(b)}, {im});"
++    if m=="palignr": return f"{d}.vi = _mm_alignr_epi8({d}.vi, {si(b)}, {im});"
++    if m=="pinsrw": return f"{d}.vi = _mm_insert_epi16({d}.vi, (int)({'MEM16('+mem(b)+')' if b.type=='mem' else rd(b)}), {im&7});"
++    if m=="roundpd": return f"{d}.vd = _mm_round_pd({s(b,'pd')}, {im});"
++    if m=="shufps": return f"{d}.v = _mm_shuffle_ps({d}.v, {s(b,'ps')}, {im});"
++    if m=="shufpd": return f"{d}.vd = _mm_shuffle_pd({d}.vd, {s(b,'pd')}, {im});"
++    if w not in F: return None
++    k=m[:-2]; p=F[w]
++    if k in FP: return f"{d}.{p} = _mm_{FP[k]}_{w}({d}.{p}, {s(b,w)});"
++    if k in UN:
++        if w in("ps","pd"): return f"{d}.{p} = _mm_{k}_{w}({s(b,w)});"
++        if w=="sd": return f"{d}.vd = _mm_sqrt_sd({d}.vd, {s(b,'sd')});"
++        return f"{d}.v = _mm_move_ss({d}.v, _mm_{k}_ss({s(b,'ss')}));"
++    if k in BIT and w in("ps","pd"): return f"{d}.{p} = _mm_{BIT[k]}_{w}({d}.{p}, {s(b,w)});"
++    if k=="cmp" and im is not None: k+=PN[im&7]
++    if k[:3]=="cmp" and k[3:] in PRED: return f"{d}.{p} = _mm_cmp{k[3:]}_{w}({d}.{p}, {s(b,w)});"
++    return None
+--- a/tools/recomp/translator.py
++++ b/tools/recomp/translator.py
+@@ -448,7 +448,7 @@
+ 
+ 
+ 
+-def _emit_cxx_landing(continuations):
++def _emit_cxx_landing(continuations, outside=()):
+     """The catch point of a function that owns try blocks.
+ 
+     recomp_cxx.c longjmps here once one of this function's catch blocks has
+@@ -462,6 +462,8 @@
+            "        switch (_cxf->cont) {"]
+     for c in continuations:
+         out.append(f"        case 0x{c:08X}u: goto loc_{c:08X};")
++    for c in outside:       # the rest of the function is one of its own; the runtime has set g_ebp
++        out.append(f"        case 0x{c:08X}u: g_ebp = ebp; g_seh_ebp = ebp; sub_{c:08X}(); return;")
+     out += ["        default: break;",
+             "        }",
+             "        recomp_cxx_lost(_cxf);",
+@@ -1470,6 +1472,7 @@
+         # labels for the landing switch _emit_cxx_landing writes.
+         cxx_conts = tuple(c for c in self.cxx_owners.get(start, ())
+                           if start < c < end)
++        cxx_outside = tuple(c for c in self.cxx_owners.get(start, ()) if c >= end)
+         imm_refs |= set(cxx_conts)
+         self.lifter.imm_code_refs = imm_refs
+ 
+@@ -1673,7 +1676,7 @@
+         # Function signature. A function that owns try blocks is emitted as a
+         # body that takes its catch point, behind a wrapper of the real name
+         # (_emit_cxx_wrapper).
+-        if cxx_conts:
++        if cxx_conts or cxx_outside:
+             lines.append(f"static void {name}_cxx(recomp_cxx_frame *_cxf)")
+         else:
+             lines.append(f"{ret_type} {name}({param_str})")
+@@ -1867,8 +1870,8 @@
+         if frame_type == "fpo_leaf" and "ebp" in used_regs and not has_prologue:
+             lines.append(f"    ebp = g_seh_ebp; /* fpo_leaf: inherit caller's frame */")
+ 
+-        if cxx_conts:
+-            lines.extend(_emit_cxx_landing(cxx_conts))
++        if cxx_conts or cxx_outside:
++            lines.extend(_emit_cxx_landing(cxx_conts, cxx_outside))
+ 
+         lines.append(f"")
+ 
+@@ -2147,7 +2150,7 @@
+ 
+         lines.append(f"}}")
+         lines.append(f"")
+-        if cxx_conts:
++        if cxx_conts or cxx_outside:
+             lines.extend(_emit_cxx_wrapper(name, start))
+ 
+         return "\n".join(lines)
