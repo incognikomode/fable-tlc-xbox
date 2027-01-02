@@ -29,6 +29,14 @@ void packsTick() { if (!s_list.empty() && ++s_ticks > 6) packsList(nullptr); }  
 void packStats() { if (vfs::nRead) say("packs: %llu reads, %llu from memory, %llu blocks fetched, %llu ahead, waited %.1f s", (unsigned long long)vfs::nRead, (unsigned long long)vfs::nHit, (unsigned long long)vfs::nMiss, (unsigned long long)vfs::nAhead, vfs::usWait / 1e6); }
 bool readWhole(const std::wstring&, std::vector<u8>&);
 #include "oggwav.inc"
+// The camera turns by the duration of the picture before: on the console, with pictures of 16 and 33 ms in turn, that looked jerky (the user saw it). So the game's own clock (9E1BC0) runs evenly:
+// every picture lasts the average of the last ones, and the clock stays close to the real one. After a pause (loading) it jumps to the real time.
+static double s_even, s_evenAt, s_evenLen = 16667; static std::mutex s_evenM;   // all in microseconds: the even time at the start of this picture, the real time then, the even length
+static double evenNow(double real) { double e = real - s_evenAt, k = s_evenLen * .8; if (e > 150000) return std::max(s_even + k, real); return s_even + (e <= k ? e : k + (e - k) * .2); }
+void evenFrame() { static const bool off = getenv("NOEVEN"); static double last[8]; static int n; if (off) return; double real = (double)clockUs(); std::lock_guard l(s_evenM); double d = real - s_evenAt, was = evenNow(real); s_evenAt = real; if (d > 150000) { s_even = std::max(was, real); return; }
+	last[n++ & 7] = d; double a = 0; int c = std::min(n, 8); for (int i = 0; i < c; i++) a += last[i]; a /= c; double behind = real - (s_even + a); s_even = std::max(was, s_even + a + std::clamp(behind * .08, -a * .1, a * .1)); s_evenLen = a; if (std::abs(real - s_even) > 120000) s_even = std::max(was, real); }
+static u64 gameClock(u32 who) { static const bool off = getenv("NOEVEN"); if (off || who != 0x9E1C08) return (u64)(clockUs() * 10); std::lock_guard l(s_evenM); return (u64)(evenNow((double)clockUs()) * 10); }
+static void clockWho(u32 r) { static const bool l = getenv("CAMLOG"); if (!l) return; static std::map<u32, int> n; static double t0; n[r]++; if (clockMs() - t0 > 5000) { t0 = (double)clockMs(); std::string s; char b[40]; for (auto& [k, v] : n) { snprintf(b, 40, " %08X=%d", k, v); s += b; } say("clock read by%s", s.c_str()); n.clear(); } }
 static HANDLE fsOpen(const std::wstring& w, u32 access, u32 how) { if (packed(w)) return vfs::create(w.c_str(), access, how, 0); CREATEFILE2_EXTENDED_PARAMETERS x = { sizeof x }; x.dwFileAttributes = FILE_ATTRIBUTE_NORMAL; return CreateFile2(w.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, how, &x); }
 static BOOL fsRead0(HANDLE h, void* b, u32 n, DWORD* g) { if (oggwav::has(h)) return oggwav::read(h, b, n, g); return vfs::has(h) ? vfs::transfer(h, b, n, g, nullptr, false) : ReadFile(h, b, n, g, nullptr); }
 // The title asks for the left mouse button; here it is A. Same length, so that the text file stays in order
@@ -92,7 +100,7 @@ void setErr(u32 e) { s_err = e; } std::string fullName(const char* n) { return f
 u32 closeAny(u32 h) { auto i = s_h.find(h); if (i == s_h.end()) return 1; if (i->second.kind == 1) fsClose(i->second.h); s_h.erase(i); return 1; }
 static const Import kernel[] = {
 	{ "GetTickCount", 0, [](u32*) -> u32 { return (u32)clockMs(); } }, { "Sleep", 1, [](u32* a) -> u32 { Sleep(a[0]); return 0; } },
-	{ "QueryPerformanceCounter", 1, [](u32* a) -> u32 { M<u64>(a[0]) = (u64)(clockUs() * 10); return 1; } }, { "QueryPerformanceFrequency", 1, [](u32* a) -> u32 { M<u64>(a[0]) = 10000000; return 1; } },
+	{ "QueryPerformanceCounter", 1, [](u32* a) -> u32 { clockWho(a[-1]); M<u64>(a[0]) = gameClock(a[-1]); return 1; } }, { "QueryPerformanceFrequency", 1, [](u32* a) -> u32 { M<u64>(a[0]) = 10000000; return 1; } },
 	{ "GetLastError", 0, [](u32*) -> u32 { return s_err; } }, { "SetLastError", 1, [](u32* a) -> u32 { s_err = a[0]; return 0; } },
 	{ "GetProcessHeap", 0, [](u32*) -> u32 { return 0x50; } }, { "HeapCreate", 3, [](u32*) -> u32 { return 0x54; } }, { "HeapDestroy", 1, one }, { "HeapValidate", 3, one },
 	{ "HeapAlloc", 3, [](u32* a) -> u32 { return heapAlloc(a[1], a[2]); } }, { "HeapFree", 3, [](u32* a) -> u32 { gfree(a[2]); return 1; } }, { "HeapSize", 3, [](u32* a) -> u32 { return gsize(a[2]); } },

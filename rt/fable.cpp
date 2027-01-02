@@ -222,7 +222,9 @@ static void pointerPicture() { static bool done; const u32 d = M(0x13B878C); if 
 	if (!pc) { say("no PC layout"); return; } if (getenv("ACTLOG")) for (u32 o = 0; o < 0xB40; o += 4) if (!M(d + o) && M(pc + o)) say("layout +%X: Xbox 0, PC %X (%g)", o, M(pc + o), M<float>(pc + o));
 	for (u32 o : { 0xA98u, 0xA9Cu, 0xAA0u, 0xAA4u, 0xAA8u, 0xAACu }) if (!M(d + o)) M(d + o) = M(pc + o);
 	for (u32 o = 0x7D0; o < 0x7FC; o += 4) if (!M(d + o)) M(d + o) = M(pc + o);   // the sign at the trigger buttons (button, arrow, plate): pressing LT or RT in the first village fell over the missing picture
-	if (!M(d + 0x6EC)) M(d + 0x6EC) = M(pc + 0x6EC); }
+	if (!M(d + 0x6EC)) M(d + 0x6EC) = M(pc + 0x6EC);
+	// and everything else that is empty: in the Guild the user's game fell over the list of pictures at +708 (657580)
+	for (auto [from, to] : { std::pair{ 0x1B8u, 0x1C8u }, { 0x1F8u, 0x210u }, { 0x5F4u, 0x640u }, { 0x700u, 0x728u } }) for (u32 o = from; o < to; o += 4) if (!M(d + o)) M(d + o) = M(pc + o); }
 int g_asked; void stateLog() { static const bool l = getenv("STATELOG"); static double at; if (!l || clockMs() - at < 1000) return; at = (double)clockMs(); u32 a = M(0x13B86A0); say("state: gui %X, 86A0 %X (+24 %X), 8388 %X, 8790 %X, caa40 %X, asked %d", M(0x13B878C), a, a ? M(a + 0x24) : 0, M(0x13B8388), M(0x13B8790), M(0x13CAA40), g_asked); g_asked = 0; }
 // "choose" opens what lies behind a row. A click also runs the row's own list of commands (+17C), and some rows, such as Return To Game, have nothing else
 static int s_choose; extern "C" void game_0053D720(void); extern "C" void sub_0053D720(void) { const u32 row = g_ecx; game_0053D720(); if (!s_choose || M(row + 0x148) == 2) return;

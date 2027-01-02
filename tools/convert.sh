@@ -7,5 +7,5 @@ $PY tools/stubs.py; $PY tools/chunks.py 462 msvcr71.dll msvcp71.dll | tail -2; $
 # repairs: functions that were cut off too early, and functions the converter did not find
 REDO=1 $PY tools/piece.py 0479 B20070:111 DDF090:11F7 121F86F:1FCE 4B00C0:9A | tail -1
 $PY tools/more.py 0480 454A4E 456037 462433 4A1C86 4E213B 4E2333 4E4477 4E6232 8F92FD 9F5DEF A446FA | tail -1
-$PY tools/hud.py genf; $PY tools/wrap.py genf
+$PY tools/hud.py genf; $PY tools/hold.py genf; $PY tools/wrap.py genf
 touch genf/.done

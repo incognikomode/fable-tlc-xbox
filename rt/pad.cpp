@@ -53,3 +53,4 @@ void padCursor(bool shown) {
 	if ((c & P_LEFT) && !(cw & P_LEFT)) { fx -= step; inMouse((int)fx, (int)fy); } if ((c & P_RIGHT) && !(cw & P_RIGHT)) { fx += step; inMouse((int)fx, (int)fy); }
 	cw = c;
 }
+extern "C" int padHold(void) { return joyThere(); }   // tools/hold.py: the lock-on works while the trigger is held

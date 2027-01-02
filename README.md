@@ -10,17 +10,35 @@ Tools and code that turn **your own copy** of the PC version of **Fable: The Los
 
 *Village and aiming: taken on an Xbox One S. Road: taken from the Windows test build.*
 
-**There is no game in here.** No game files and no converted game code. You need the game yourself.
+**There is no game in here.** No game files and no converted game code. You need the game yourself: the PC version is enough, **no Xbox disc or ISO**. The original Xbox controls and screen layout are still in the PC version's own files, and this port only switches them on.
 
 ## State
 
 The first village runs at 43 to 60 pictures a second on an Xbox One S, with a build tuned by measuring; this repository makes a normal build, which can be a good deal slower.
 
-Tested on the console: opening films, title menu, loading a game, walking, talking, fighting stance and aiming in the first village. Tested only on Windows: starting a new game, saving, pause menu and inventory. **Not tested: everything after the first village.**
+Tested on the console: opening films, title menu, loading a game, walking, talking, fighting stance and aiming in the first village. Tested only on Windows: starting a new game, saving, pause menu, inventory and the way down to the training in the Guild. **Not tested: the rest of the story.**
+
+### Changes since the first version
+
+- The game no longer closes in the Guild on the way down to the training.
+- The camera turns evenly, also when the speed goes up and down.
+- LT locks on at once and for as long as you hold it, as on the first Xbox, so blows land while you target.
 
 ## Aeon Edition
 
 This port was made and tested with **[Fable: Aeon Edition](https://www.nexusmods.com/fablethelostchapters/mods/454) 5.0** by Alexander The Alright installed, an overhaul mod that rebalances the game and adds items, characters and restored content. The screenshots show the game with it.
+
+![New heroes](screenshots/aeon-heroes.jpg)
+*Four of the new heroes*
+
+| | |
+|---|---|
+| ![Banker](screenshots/aeon-bank.jpg) The banker in Oakvale keeps your things for you | ![Golden beetle](screenshots/aeon-beetle.jpg) Golden beetles come out at night and are worth a lot of gold, if you can catch one |
+| ![Signpost](screenshots/aeon-sign.jpg) The signpost at the start tells you that the mod is set up properly | ![Menu](screenshots/aeon-menu.jpg) So does the title menu |
+
+*Taken from the Windows test build of the same code. The heroes and the beetle were brought together in the Picnic Area for their picture; in the game you meet them in other places and at certain times.*
+
+Some of what else it brings, from the mod's own notes: enemies and encounters that only appear at night, guards who help you outside the towns, notice boards, small new areas behind some Demon Doors, pickpocketing, bombs, guard hats, and many new weapons, outfits and expressions.
 
 - **With the mod:** install it on your PC first, following its own readme, and start the game there once to check it. Then run `setup.sh` and `build.sh`: they pack your game folder as it is, mod included. The mod needs a new game; old saves miss much of its content.
 - **Without the mod:** the program is the same, so it should work, but this hasn't been tried.
